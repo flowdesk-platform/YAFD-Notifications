@@ -2,8 +2,9 @@ from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
 
+import httpx
 import jwt
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from yafd_security.jwt import JWKSVerifier, KeyUnavailable
 
@@ -21,6 +22,7 @@ class RequestPrincipal:
 
 
 async def get_request_principal(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> RequestPrincipal:
     if credentials is None:
@@ -36,6 +38,27 @@ async def get_request_principal(
         ) from None
     if "notifications:own" not in claims["scope"].split():
         raise HTTPException(403, "Insufficient permissions")
+
+    try:
+        response = await request.app.state.auth_client.get(
+            f"{settings.AUTH_API_URL.rstrip('/')}/auth/me",
+            headers={"Authorization": f"Bearer {credentials.credentials}"},
+        )
+    except httpx.TimeoutException:
+        raise HTTPException(503, "Identity service timed out") from None
+    except httpx.TransportError:
+        raise HTTPException(503, "Identity service unavailable") from None
+    if response.status_code == 401:
+        raise HTTPException(401, "Invalid access token", headers={"WWW-Authenticate": "Bearer"})
+    if response.status_code != 200:
+        raise HTTPException(503, "Identity service unavailable")
+    try:
+        authenticated_user_id = UUID(response.json()["id"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(503, "Invalid identity service response") from None
+    if authenticated_user_id != user_id:
+        raise HTTPException(401, "Invalid access token", headers={"WWW-Authenticate": "Bearer"})
+
     async with AsyncSessionLocal() as db:
         state = await db.get(IdentityProjectionState, user_id)
     if state and (state.disabled or state.deleted or state.version > claims["identity_version"]):

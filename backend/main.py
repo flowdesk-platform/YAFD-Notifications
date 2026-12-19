@@ -2,6 +2,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Annotated
 
+import httpx
 import uvicorn
 from fastapi import Depends, FastAPI, HTTPException, status
 from sqlalchemy import text
@@ -16,10 +17,12 @@ from backend.infrastructure.database.session import engine
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     app.state.engine = engine
+    app.state.auth_client = httpx.AsyncClient(timeout=3.0, trust_env=False)
 
     try:
         yield
     finally:
+        await app.state.auth_client.aclose()
         await engine.dispose()
 
 

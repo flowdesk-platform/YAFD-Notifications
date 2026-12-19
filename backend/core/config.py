@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     RABBITMQ_HOST: str
     RABBITMQ_PORT: int
     AUTH_JWKS_URL: str = "http://auth:8000/.well-known/jwks.json"
+    AUTH_API_URL: str = "http://auth:8000"
     AUTH_ISSUER: str = "http://localhost:8002"
 
     # # Auth

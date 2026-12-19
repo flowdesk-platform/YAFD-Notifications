@@ -1,5 +1,6 @@
 x-app-environment: &app-environment
   AUTH_JWKS_URL: ${AUTH_JWKS_URL:?required}
+  AUTH_API_URL: ${AUTH_API_URL:-http://auth:8000}
   AUTH_ISSUER: ${AUTH_ISSUER:?required}
   # PostgreSQL
   DB_URL: postgresql+asyncpg://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME}
