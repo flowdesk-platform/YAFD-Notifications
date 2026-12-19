@@ -1,0 +1,118 @@
+x-app-environment: &app-environment
+  AUTH_JWKS_URL: ${AUTH_JWKS_URL:?required}
+  AUTH_ISSUER: ${AUTH_ISSUER:?required}
+  # PostgreSQL
+  DB_URL: postgresql+asyncpg://${DB_USER}:${DB_PASSWORD}@postgres:5432/${DB_NAME}
+  DB_USER: ${DB_USER}
+  DB_PASSWORD: ${DB_PASSWORD}
+  DB_NAME: ${DB_NAME}
+  DB_HOST: postgres
+  DB_PORT: 5432
+
+  # RabbitMQ
+  RABBITMQ_URL: amqp://${RABBITMQ_USER}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+  RABBITMQ_USER: ${RABBITMQ_USER}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD}
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_PORT: 5672
+
+x-app-build: &app-build
+  context: .
+  dockerfile: Dockerfile
+  target: runtime
+
+services:
+  postgres:
+    image: postgres:17.6-alpine
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}" ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  rabbitmq:
+    image: rabbitmq:4.4-management-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD}
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: [ "CMD-SHELL", "rabbitmq-diagnostics check_running" ]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  migrate:
+    build: *app-build
+    command:
+      - uv
+      - run
+      - --no-sync
+      - alembic
+      - upgrade
+      - head
+    environment: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  notifications:
+    build: *app-build
+    environment: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-8001}:8000"
+    healthcheck:
+      test: [ "CMD", "uv", "run", "--no-sync", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=10)" ]
+      interval: 10s
+      timeout: 15s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  notification-worker:
+    build: *app-build
+    command:
+      - uv
+      - run
+      - --no-sync
+      - python
+      - -m
+      - backend.worker
+    environment: *app-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  notifications-identity-worker:
+    extends:
+      service: notification-worker
+    command: ["uv", "run", "--no-sync", "python", "-m", "backend.identity_worker"]
+
+volumes:
+  postgres_data:
+  rabbitmq_data:
